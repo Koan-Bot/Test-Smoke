@@ -283,6 +283,13 @@ sub prompt {
 
     my $df_val = $self->default_for_option($option);
 
+    # Array ref defaults (e.g., curlargs '=s@') need special handling:
+    # flatten for display/input, convert back to array ref on return
+    my $is_list = ref($df_val) eq 'ARRAY';
+    if ($is_list) {
+        $df_val = join(' ', @$df_val);
+    }
+
     if ($option->configtype eq 'prompt_yn') {
         $df_val =~ tr{01}{ny};
     }
@@ -290,7 +297,7 @@ sub prompt {
     unless ( defined $message ) {
         my $retval = defined $df_val ? $df_val : "undef";
         (caller 1)[3] or print "Got [$retval]\n";
-        return $df_val;
+        return $is_list ? [ split(/\s+/, $df_val) ] : $df_val;
     }
 
     $message =~ s/\s+$//;
@@ -298,7 +305,7 @@ sub prompt {
     my %ok_val;
     my $alt = $option->configalt
         ? $option->configalt->($self)
-        : [ $option->default ];
+        : $is_list ? [] : [ $option->default ];
 
     %ok_val = map { (lc $_ => 1) } @$alt if @$alt;
 
@@ -347,7 +354,10 @@ sub prompt {
     }
 
     my $retval = length $input ? $input : $clear ? "" : $df_val;
-    print "Got [@{[ defined($retval) ? $retval : 'undef' ]}]\n";
+    if ($is_list) {
+        $retval = length($retval) ? [ split(/\s+/, $retval) ] : [];
+    }
+    print "Got [@{[ ref($retval) eq 'ARRAY' ? join(' ', @$retval) : (defined($retval) ? $retval : 'undef') ]}]\n";
     return $retval;
 }
 
