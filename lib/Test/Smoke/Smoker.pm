@@ -975,7 +975,7 @@ sub _parse_harness3_output {
     my @out = map {
         my $line = $_;
 
-        my( $tname ) = $line =~ /^\s*(.+(:?\.t)?)\s+\(Wstat/;
+        my( $tname ) = $line =~ /^\s*(.+(?:\.t)?)\s+\(Wstat/;
         my( $failed ) = $line =~ /$harness3_failed/x;
         my( $todo ) = $line =~ /$harness3_todo/x;
         my( $extra ) = $line =~ /$harness3_extra/x;
