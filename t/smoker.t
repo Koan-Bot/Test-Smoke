@@ -9,7 +9,7 @@ use Cwd;
 use lib 't';
 use TestLib;
 
-use Test::More tests => 76;
+use Test::More tests => 84;
 use_ok( 'Test::Smoke::Smoker' );
 
 my $debug   = exists $ENV{SMOKE_DEBUG} && $ENV{SMOKE_DEBUG};
@@ -250,10 +250,12 @@ EOHO
 
     is $harness_out, <<EOOUT, "Catch Test::Harness 3+ output";
     ../t/smoke/die.t............................................FAILED
+        Wstat: 65280 Tests: 0 Failed: 0
         Non-zero exit status: 255
     ../t/smoke/die.t............................................FAILED
         No plan found in TAP output
     ../t/smoke/many.t...........................................FAILED
+        Wstat: 21248 Tests: 100 Failed: 83
         2-6, 8-12, 14-18, 20-24, 26-30, 32-36, 38-42
         44-48, 50-54, 56-60, 62-66, 68-72, 74-78
         80-84, 86-90, 92-96, 98-100
@@ -300,10 +302,12 @@ EOHO
 
     is $harness_out, <<EOOUT, "Catch Test::Harness 3.13 output";
     ../t/smoke/die.t............................................FAILED
+        Wstat: 65280 Tests: 0 Failed: 0
         Non-zero exit status: 255
     ../t/smoke/die.t............................................FAILED
         No plan found in TAP output
     ../t/smoke/many.t...........................................FAILED
+        Wstat: 21248 Tests: 100 Failed: 83
         2-6, 8-12, 14-18, 20-24, 26-30, 32-36, 38-42
         44-48, 50-54, 56-60, 62-66, 68-72, 74-78
         80-84, 86-90, 92-96, 98-100
@@ -792,6 +796,7 @@ EOHO
     is $all_ok, undef, "Test detected as failed";
     is $harness_out, <<EOOUT, "Catch Test::Harness 3 output (Non-zero exit status)";
     ../t/porting/diag.t.........................................FAILED
+        Wstat: 512 Tests: 0 Failed: 0
         Non-zero exit status: 2
 EOOUT
     is keys %inconsistent, 0, "No inconsistent test result";
@@ -824,6 +829,7 @@ EOHO
     is $all_ok, undef, "Test detected as failed";
     is $harness_out, <<EOOUT, "Catch Test::Harness 3 output (Non-zero exit status)";
     ../t/porting/diag.t.........................................FAILED
+        Wstat: 512 Tests: 0 Failed: 0
         Non-zero exit status: 2
     ../t/porting/diag.t.........................................FAILED
         No plan found in TAP output
@@ -928,6 +934,70 @@ SKIP: {
     1 while unlink $skip_tests;    
 }
     rmtree $dst, $verbose;
+}
+
+{
+    # Test signal-killed test: Wstat info must be captured and included in output
+    # (GitHub issue #8 — part 2: Wstat details)
+    my $smoker = Test::Smoke::Smoker->new( \*LOG, v => $verbose );
+    isa_ok $smoker, 'Test::Smoke::Smoker';
+    my @harness3_test = split m/\n/, <<'EOHO';
+re/pat_advanced.t .. Dubious, test returned with signal 9
+
+Test Summary Report
+-------------------
+re/pat_advanced.t (Wstat: 9 (Signal: KILL) Tests: 1635 Failed: 0)
+  Non-zero wait status: 9
+  Parse errors: No plan found in TAP output
+Files=1, Tests=1635,  0 wallclock secs
+Result: FAIL
+EOHO
+
+    my %inconsistent = map +( $_ => 1 ) => grep length $_ => map {
+        m/(\S+\.t)\s+/ ? "../t/$1" : ''
+    } @harness3_test;
+
+    my $all_ok;
+    my $harness_out = $smoker->_parse_harness_output( \%inconsistent, $all_ok,
+                                                      @harness3_test );
+
+    is $all_ok, undef, "Signal-killed test detected as failed";
+
+    like $harness_out, qr/Non-zero wait status: 9/,
+        "Non-zero wait status captured for signal-killed test";
+
+    like $harness_out, qr/Wstat: 9 \(Signal: KILL\) Tests: 1635 Failed: 0/,
+        "Wstat details (signal, test count) included in output";
+
+    # Verify Wstat line comes before the detail lines
+    like $harness_out,
+        qr/Wstat:.*\n.*Non-zero wait status/s,
+        "Wstat info appears before Non-zero wait status detail";
+}
+
+{
+    # Test normal failure: Wstat info captured alongside Failed tests
+    my $smoker = Test::Smoke::Smoker->new( \*LOG, v => $verbose );
+    isa_ok $smoker, 'Test::Smoke::Smoker';
+    my @harness3_test = split m/\n/, <<'EOHO';
+Test Summary Report
+-------------------
+op/array.t (Wstat: 256 Tests: 50 Failed: 2)
+  Failed tests:  12, 45
+Files=1, Tests=50,  1 wallclock secs
+Result: FAIL
+EOHO
+
+    my %inconsistent;
+    my $all_ok;
+    my $harness_out = $smoker->_parse_harness_output( \%inconsistent, $all_ok,
+                                                      @harness3_test );
+
+    like $harness_out, qr/Wstat: 256 Tests: 50 Failed: 2/,
+        "Wstat details included for normal test failure";
+
+    like $harness_out, qr/12, 45/,
+        "Failed test numbers still captured";
 }
 
 sub mkargs {

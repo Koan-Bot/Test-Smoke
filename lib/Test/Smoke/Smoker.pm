@@ -765,6 +765,7 @@ sub _run_harness3_target {
 
     my $line;
     my $file;
+    my $wstat_info = '';
     my $found = 0;
     while ( $line = <$tst> ) {
         #$self->log_debug($line);
@@ -779,7 +780,7 @@ sub _run_harness3_target {
         $line =~ /Test Summary Report/ and $seenheader = 1, next;
         $seenheader or next;
 
-        my( $tname ) = $line =~ /^\s*(.+(?:\.t)?)\s+\(Wstat/;
+        my( $tname, $wstat ) = $line =~ /^\s*(.+(?:\.t)?)\s+\((Wstat: .+)\)/;
         if ( $tname ) {
             if ($file and not $found) {
                 $self->log_debug("[weird failed test] $file");
@@ -788,6 +789,9 @@ sub _run_harness3_target {
             my $ntest = $self->_normalize_testname( $tname );
             my $dots = '.' x (60 - length $ntest);
             $file = $ntest . $dots;
+            # Only keep Wstat info when non-zero (signal kills, abnormal exits)
+            my ($wstat_val) = $wstat =~ /^Wstat:\s+(\d+)/;
+            $wstat_info = ($wstat_val && $wstat_val > 0) ? $wstat : '';
             $found = 0;
             next;
         }
@@ -796,7 +800,9 @@ sub _run_harness3_target {
         if ( $failed ) {
             $self->log_debug("[known failed test] $file");
             push @failed, "${file}FAILED\n";
+            push @failed, "    $wstat_info\n" if $wstat_info;
             push @failed, "    $failed\n";
+            $wstat_info = '';
             $found = 1;
             next;
         }
@@ -806,6 +812,7 @@ sub _run_harness3_target {
             $self->log_debug("[todo test passed] $file");
             push @failed, "${file}PASSED\n";
             push @failed, "    $todo\n";
+            $wstat_info = '';
             $found = 1;
             next;
         }
@@ -820,16 +827,20 @@ sub _run_harness3_target {
         if ( $parse_error ) {
             $self->log_debug("[TAP-error test] $file");
             push @failed, "${file}FAILED\n";
+            push @failed, "    $wstat_info\n" if $wstat_info;
             push @failed, "    $parse_error\n";
+            $wstat_info = '';
             $found = 1;
             next;
         }
 
-        my( $exit_status ) = $line =~ /^  (Non-zero exit status: .+)/;
+        my( $exit_status ) = $line =~ /^  (Non-zero (?:exit|wait) status: .+)/;
         if ( $exit_status ) {
             $self->log_debug("[died test] $file");
             push @failed, "${file}FAILED\n";
+            push @failed, "    $wstat_info\n" if $wstat_info;
             push @failed, "    $exit_status\n";
+            $wstat_info = '';
             $found = 1;
             next;
         }
@@ -970,17 +981,18 @@ sub _parse_harness3_output {
     my $seenheader = 0;
     my $ntest = "";
     my $file = "";
+    my $wstat_info = "";
     my $found = 0;
 
     my @out = map {
         my $line = $_;
 
-        my( $tname ) = $line =~ /^\s*(.+(:?\.t)?)\s+\(Wstat/;
+        my( $tname, undef, $wstat ) = $line =~ /^\s*(.+(:?\.t)?)\s+\((Wstat: .+)\)/;
         my( $failed ) = $line =~ /$harness3_failed/x;
         my( $todo ) = $line =~ /$harness3_todo/x;
         my( $extra ) = $line =~ /$harness3_extra/x;
         my( $parse_error ) = $line =~ /^  Parse errors: (.+)/;
-        my( $exit_status ) = $line =~ /^  (Non-zero exit status: .+)/;
+        my( $exit_status ) = $line =~ /^  (Non-zero (?:exit|wait) status: .+)/;
 
         if ( $tname ) {
             my $r;
@@ -991,25 +1003,41 @@ sub _parse_harness3_output {
             $ntest = $self->_normalize_testname( $tname );
             my $dots = '.' x (60 - length $ntest);
             $file = "    $ntest${dots}";
+            # Only keep Wstat info when non-zero (signal kills, abnormal exits)
+            my ($wstat_val) = ($wstat || "") =~ /^Wstat:\s+(\d+)/;
+            $wstat_info = ($wstat_val && $wstat_val > 0) ? $wstat : "";
             $found = 0;
             $r;
         } elsif ( $failed ) {
             delete $notok->{ $ntest };
             $found = 1;
-            ($file . "FAILED\n", "        $failed\n");
+            my @r = ($file . "FAILED\n");
+            push @r, "        $wstat_info\n" if $wstat_info;
+            $wstat_info = "";
+            push @r, "        $failed\n";
+            @r;
         } elsif ( $todo ) {
             $found = 1;
+            $wstat_info = "";
             ($file . "PASSED\n", "        $todo\n");
         } elsif ($extra) {
             "        $extra\n"
         } elsif ( $parse_error ) {
             delete $notok->{ $ntest };
             $found = 1;
-            ($file . "FAILED\n", "        $parse_error\n");
+            my @r = ($file . "FAILED\n");
+            push @r, "        $wstat_info\n" if $wstat_info;
+            $wstat_info = "";
+            push @r, "        $parse_error\n";
+            @r;
         } elsif ( $exit_status ) {
             delete $notok->{ $ntest };
             $found = 1;
-            ($file . "FAILED\n", "        $exit_status\n");
+            my @r = ($file . "FAILED\n");
+            push @r, "        $wstat_info\n" if $wstat_info;
+            $wstat_info = "";
+            push @r, "        $exit_status\n";
+            @r;
         } else {
             undef;
         }

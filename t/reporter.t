@@ -15,7 +15,7 @@ use File::Copy;
 my $verbose = exists $ENV{SMOKE_VERBOSE} ? $ENV{SMOKE_VERBOSE} : 0;
 my $showcfg = 0;
 
-use Test::More tests => 691;
+use Test::More tests => 697;
 
 use_ok 'Test::Smoke::Reporter';
 
@@ -1865,6 +1865,63 @@ __EOFAIL__
 
 #    diag Dumper $reporter->{_counters};
 #    diag $reporter->report;
+}
+
+{ # Test that Wstat info and 'Non-zero wait status' are parsed from failure output
+  # (GitHub issue #8 — complete fix: both Non-zero wait status AND Wstat details)
+    create_config_sh( $config_sh, version => '5.11.2' );
+
+    my $reporter = Test::Smoke::Reporter->new(
+        ddir       => $findbin,
+        v          => $verbose,
+        outfile    => '',
+        showcfg    => $showcfg,
+        cfg        => \( my $bcfg = <<__EOCFG__ ),
+-Dcc=/opt/perl/ccache/gcc
+__EOCFG__
+    );
+    isa_ok( $reporter, 'Test::Smoke::Reporter' );
+
+    $reporter->read_parse( \(my $result = <<'EORESULTS') );
+Started smoke at 1258883807
+Smoking patch 20000
+
+Stopped smoke at 1258883808
+Started smoke at 1258883808
+
+Configuration: -Dusedevel -Dcc=/opt/perl/ccache/gcc
+------------------------------------------------------------------------------
+TSTENV = stdio  u=0.37  s=0.00  cu=3.34  cs=0.10  scripts=5  tests=13349
+
+    ../t/re/pat_advanced.t......................................FAILED
+        Wstat: 9 (Signal: KILL) Tests: 1635 Failed: 0
+        Non-zero wait status: 9
+    ../t/re/pat_advanced.t......................................FAILED
+        No plan found in TAP output
+
+Finished smoking 20000
+Stopped smoke at 1258883821
+EORESULTS
+
+    my $cfgarg = "-Dcc=/opt/perl/ccache/gcc";
+    is( $reporter->{_rpt}{$cfgarg}{summary}{N}{stdio}, "F",
+        "Wstat + Non-zero wait status causes fail summary" );
+
+    my @f_lines = split /\n/, $reporter->failures;
+    my $expected_failures = "[stdio] \n" .
+        "    ../t/re/pat_advanced.t......................................FAILED\n" .
+        "        Wstat: 9 (Signal: KILL) Tests: 1635 Failed: 0\n" .
+        "        Non-zero wait status: 9\n" .
+        "        No plan found in TAP output";
+    is_deeply \@f_lines, [split /\n/, $expected_failures],
+        "Wstat and Non-zero wait status both in failures report";
+
+    # Verify that both detail lines are captured in the structured data
+    my $failed_ref = $reporter->{_rpt}{$cfgarg}{N}{stdio}{failed};
+    ok( ref $failed_ref eq 'ARRAY', "Failed entries stored as array" );
+    my $failures_text = join "\n", @$failed_ref;
+    like( $failures_text, qr/Wstat:/, "Wstat detail captured in structured failure data" );
+    like( $failures_text, qr/Non-zero wait status/, "Non-zero wait status captured in structured failure data" );
 }
 
 { # Test the grepccmsg() feature
