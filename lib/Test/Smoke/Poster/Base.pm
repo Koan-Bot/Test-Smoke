@@ -168,9 +168,15 @@ run.
 sub queue_this_report {
     my $self = shift;
 
+    my $qfile = $self->{_qfile};
+    if (!defined($qfile) || $qfile eq '') {
+        $self->log_warn("[POST] No qfile configured, cannot queue report for resending");
+        return 0;
+    }
+
     use Test::Smoke::Util qw< get_patch >;
     my $patch = get_patch($self->ddir)->[0];
-    my $queue = Test::Smoke::PostQueue->new(qfile => $self->qfile);
+    my $queue = Test::Smoke::PostQueue->new(qfile => $qfile);
     return $queue->add($patch);
 }
 
